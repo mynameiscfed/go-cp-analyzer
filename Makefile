@@ -5,4 +5,4 @@ all:
 	go test .
 	go build
 clean:
-	@rm go-cp-analyzer
+	@rm -f go-cp-analyzer
