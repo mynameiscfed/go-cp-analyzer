@@ -1,22 +1,46 @@
 package main
 
 import (
-	"fmt"
 	"net"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 )
 
-// processPacket decodes each defined layer and collects important data
+const (
+	ipProtoTCP uint8 = 6
+	ipProtoUDP uint8 = 17
+)
+
+// processPacket decodes each defined layer and collects packet, protocol, and connection statistics.
 func processPacket(packet gopacket.Packet) {
+	if packet == nil || packet.Metadata() == nil {
+		return
+	}
 
 	// Get the packet length and count it. Must use Metadata and not
 	// the data length to support when full packet was not captured.
-	packetLength := packet.Metadata().Length
+	packetLength := int64(packet.Metadata().Length)
 	totalBytes += packetLength
-	packetTime := int(packet.Metadata().Timestamp.Unix())
-	ppsStats[packetTime]++
+	totalPackets++
+
+	ts := packet.Metadata().Timestamp
+	if !ts.IsZero() {
+		if !hasPacketTime {
+			firstPacketTime = ts
+			lastPacketTime = ts
+			hasPacketTime = true
+		} else {
+			if ts.Before(firstPacketTime) {
+				firstPacketTime = ts
+			}
+			if ts.After(lastPacketTime) {
+				lastPacketTime = ts
+			}
+		}
+	}
+	packetSec := ts.Unix()
+	ppsStats[packetSec]++
 
 	switch {
 	case packetLength <= 66:
@@ -35,121 +59,96 @@ func processPacket(packet gopacket.Packet) {
 		packetLengthStats[1024]++
 	case packetLength <= 1518:
 		packetLengthStats[1518]++
-	case packetLength > 1518:
+	default:
 		packetLengthStats[9000]++
 	}
 
 	// Get the Ethernet stats
 	ethernetLayer := packet.Layer(layers.LayerTypeEthernet)
-	if ethernetLayer != nil {
-		ethernetPacket, ok := ethernetLayer.(*layers.Ethernet)
-		if !ok {
-			ethernetStats["countErr"]++
-			return
-		}
-		a := fmt.Sprint(ethernetPacket.EthernetType.String())
-		etherType[a]++
+	if ethernetPacket, ok := ethernetLayer.(*layers.Ethernet); ok && ethernetPacket != nil {
+		etherType[ethernetPacket.EthernetType.String()]++
 		ethernetStats["count"]++
 	} else {
 		ethernetStats["countErr"]++
 	}
 
-	// Define 5-tuple vars and state struct
+	// Extract network-layer endpoints using NetworkLayer() to avoid mixing outer/inner layers.
 	var srcIP, dstIP net.IP
-	var srcPort, dstPort uint16
-	var ipProto uint8
-	var state tcpState
-
-	// Get IPv4 info
-	ipv4Layer := packet.Layer(layers.LayerTypeIPv4)
-	if ipv4Layer != nil {
-		ipv4Packet, ok := ipv4Layer.(*layers.IPv4)
-		if !ok {
-			return
-		}
-		srcIP = ipv4Packet.SrcIP
-		dstIP = ipv4Packet.DstIP
-		ipProto = uint8(ipv4Packet.Protocol)
+	switch nl := packet.NetworkLayer().(type) {
+	case *layers.IPv4:
+		srcIP = nl.SrcIP
+		dstIP = nl.DstIP
+	case *layers.IPv6:
+		srcIP = nl.SrcIP
+		dstIP = nl.DstIP
+	default:
+		return
 	}
 
-	// Get IPv6 info
-	ipv6Layer := packet.Layer(layers.LayerTypeIPv6)
-	if ipv6Layer != nil {
-		ipv6Packet, ok := ipv6Layer.(*layers.IPv6)
-		if !ok {
-			return
-		}
-		srcIP = ipv6Packet.SrcIP
-		dstIP = ipv6Packet.DstIP
-		ipProto = uint8(ipv6Packet.NextHeader)
-	}
-
-	// Skip if we don't have IP information
 	if srcIP == nil || dstIP == nil {
 		return
 	}
 
-	// Get TCP info
-	tcpLayer := packet.Layer(layers.LayerTypeTCP)
-	if tcpLayer != nil {
+	// Extract transport-layer protocol from TransportLayer() so IPv6 extension headers
+	// are handled properly and fragmented/truncated packets without a transport header
+	// do not synthesize bogus :0 connections.
+	switch tl := packet.TransportLayer().(type) {
+	case *layers.TCP:
 		tcpStats["count"]++
-		tcpPacket, _ := tcpLayer.(*layers.TCP)
-		srcPort = uint16(tcpPacket.SrcPort)
-		dstPort = uint16(tcpPacket.DstPort)
-		state = tcpState{tcpPacket.SYN, tcpPacket.ACK, tcpPacket.PSH, tcpPacket.FIN, tcpPacket.RST}
-	}
+		srcPort := uint16(tl.SrcPort)
+		dstPort := uint16(tl.DstPort)
+		state := tcpState{tl.SYN, tl.ACK, tl.PSH, tl.FIN, tl.RST}
+		s := checkTCPState(state)
 
-	// Get UDP info
-	udpLayer := packet.Layer(layers.LayerTypeUDP)
-	if udpLayer != nil {
-		udpStats["count"]++
-		udpPacket, _ := udpLayer.(*layers.UDP)
-		srcPort = uint16(udpPacket.SrcPort)
-		dstPort = uint16(udpPacket.DstPort)
-	}
-
-	// Check if this is a new TCP C->S connection or and established connection
-	switch {
-
-	case ipProto == 6:
-		isConn, hash, _ := connectionLookup(srcIP, dstIP, srcPort, dstPort, ipProto)
-		if isConn {
-			s := checkTCPState(state)
-			connectionTable[hash][0].connState = s
-			connectionTable[hash][0].account.bytes += packetLength
-			connectionTable[hash][0].account.packets++
-		} else {
-			// Establish a new TCP connection
-			hash = connectionHash(srcIP, dstIP, srcPort, dstPort, ipProto)
-			s := checkTCPState(state)
-			if s == 1 {
-				conn := connection{srcIP, dstIP, srcPort, dstPort, ipProto, s, accounting{packetLength, 1}}
-				connectionTable[hash] = append(connectionTable[hash], conn)
-				// Update tcp connection stats for CPS count
-				newTCPConnectionsCreated[packetTime]++
-			} else {
-				// No connection found. Most likely pcap started while connection was in progress.
+		conn, key, _ := connectionLookup(srcIP, dstIP, srcPort, dstPort, ipProtoTCP)
+		if conn != nil {
+			if s == StateSynSent && (conn.connState == StateClosing || conn.connState == StateReset) {
+				// Reused 5-tuple after termination counts as a new connection.
+				newTCPConnectionsCreated[packetSec]++
+				conn.srcAddr = cloneIP(srcIP)
+				conn.dstAddr = cloneIP(dstIP)
+				conn.srcPort = srcPort
+				conn.dstPort = dstPort
 			}
-		}
-		return
-
-	// Check if this is a new UDP C->S connection or and established connection
-	// In a firewall the conn will be deleted after N seconds of the last packet.
-	case ipProto == 17:
-		isConn, hash, _ := connectionLookup(srcIP, dstIP, srcPort, dstPort, ipProto)
-		if isConn {
-			// For UDP, we just update the accounting info
-			connectionTable[hash][0].account.bytes += packetLength
-			connectionTable[hash][0].account.packets++
+			conn.connState = s
+			conn.account.bytes += packetLength
+			conn.account.packets++
+		} else if s == StateSynSent {
+			connectionTable[key] = &connection{
+				srcAddr:   cloneIP(srcIP),
+				dstAddr:   cloneIP(dstIP),
+				srcPort:   srcPort,
+				dstPort:   dstPort,
+				protocol:  ipProtoTCP,
+				connState: s,
+				account:   accounting{bytes: packetLength, packets: 1},
+			}
+			newTCPConnectionsCreated[packetSec]++
 		} else {
-			// Establish a new UDP connection
-			hash = connectionHash(srcIP, dstIP, srcPort, dstPort, ipProto)
-			// UDP connections are always in state 1 (established)
-			conn := connection{srcIP, dstIP, srcPort, dstPort, ipProto, 1, accounting{packetLength, 1}}
-			connectionTable[hash] = append(connectionTable[hash], conn)
-			udpConnectionsStats[packetTime]++
+			// Option A: mid-stream TCP packets (no initial SYN seen) are not added to connectionTable.
+			midStreamTCPPackets++
 		}
-		return
 
+	case *layers.UDP:
+		udpStats["count"]++
+		srcPort := uint16(tl.SrcPort)
+		dstPort := uint16(tl.DstPort)
+
+		conn, key, _ := connectionLookup(srcIP, dstIP, srcPort, dstPort, ipProtoUDP)
+		if conn != nil {
+			conn.account.bytes += packetLength
+			conn.account.packets++
+		} else {
+			connectionTable[key] = &connection{
+				srcAddr:   cloneIP(srcIP),
+				dstAddr:   cloneIP(dstIP),
+				srcPort:   srcPort,
+				dstPort:   dstPort,
+				protocol:  ipProtoUDP,
+				connState: StateEstablished,
+				account:   accounting{bytes: packetLength, packets: 1},
+			}
+			udpConnectionsStats[packetSec]++
+		}
 	}
 }

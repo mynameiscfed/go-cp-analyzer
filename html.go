@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"os"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -59,7 +60,7 @@ const htmlTemplate = `<!DOCTYPE html>
 
         .metric-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
             gap: 1rem;
         }
 
@@ -104,7 +105,7 @@ const htmlTemplate = `<!DOCTYPE html>
         }
 
         .histogram-container {
-			margin-top: 10px;
+            margin-top: 10px;
             margin-bottom: 2rem;
             padding: 2rem 0;
             background-color: var(--background-color);
@@ -319,6 +320,40 @@ const htmlTemplate = `<!DOCTYPE html>
         </div>
 
         <div class="card">
+            <h2>Connection Statistics</h2>
+            <div class="metric-grid">
+                <div class="metric">
+                    <div class="metric-label">Total TCP Connections</div>
+                    <div class="metric-value">{{.TotalTCPConns}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Avg TCP Connections/Second</div>
+                    <div class="metric-value">{{.AvgTCPConnsPerSec}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Peak TCP Connections/Second</div>
+                    <div class="metric-value">{{.PeakTCPConnsPerSec}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Mid-stream TCP Packets (no SYN)</div>
+                    <div class="metric-value">{{.MidStreamTCPPackets}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Total UDP Connections</div>
+                    <div class="metric-value">{{.TotalUDPConns}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Avg UDP Connections/Second</div>
+                    <div class="metric-value">{{.AvgUDPConnsPerSec}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Peak UDP Connections/Second</div>
+                    <div class="metric-value">{{.PeakUDPConnsPerSec}}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
             <h2>Packet Distribution</h2>
             <div class="metric-grid">
                 <div class="metric">
@@ -424,7 +459,7 @@ const htmlTemplate = `<!DOCTYPE html>
                         <label>Source IP:</label>
                         <input type="text" id="srcIPFilter" placeholder="Filter by source IP">
                     </div>
-					<div class="filter-item">
+                    <div class="filter-item">
                         <label>Source Port:</label>
                         <input type="text" id="srcPortFilter" placeholder="Filter by source port">
                     </div>
@@ -432,14 +467,13 @@ const htmlTemplate = `<!DOCTYPE html>
                         <label>Destination IP:</label>
                         <input type="text" id="dstIPFilter" placeholder="Filter by destination IP">
                     </div>
-
                     <div class="filter-item">
                         <label>Destination Port:</label>
                         <input type="text" id="dstPortFilter" placeholder="Filter by destination port">
                     </div>
                     <div class="filter-item">
                         <label>Protocol:</label>
-                        <input type="text" id="protoFilter" placeholder="Filter by protocol">
+                        <input type="text" id="protoFilter" placeholder="Filter by protocol (TCP, UDP, 6, 17)">
                     </div>
                 </div>
             </div>
@@ -456,7 +490,7 @@ const htmlTemplate = `<!DOCTYPE html>
                     </thead>
                     <tbody>
                         {{range .AllConnections}}
-                        <tr>
+                        <tr data-source-ip="{{.SrcIP}}" data-source-port="{{.SrcPort}}" data-dst-ip="{{.DstIP}}" data-dst-port="{{.DstPort}}" data-proto="{{.Protocol}}" data-proto-num="{{.ProtocolNum}}">
                             <td>{{.Source}}</td>
                             <td>{{.Destination}}</td>
                             <td>{{.Protocol}}</td>
@@ -504,15 +538,21 @@ const htmlTemplate = `<!DOCTYPE html>
 
             function updatePagination() {
                 const totalPages = Math.ceil(filteredRows.length / rowsPerPage);
+                if (totalPages === 0) {
+                    pageInfo.textContent = "Page 0 of 0";
+                    prevBtn.disabled = true;
+                    nextBtn.disabled = true;
+                    return;
+                }
                 pageInfo.textContent = "Page " + currentPage + " of " + totalPages;
-                prevBtn.disabled = currentPage === 1;
-                nextBtn.disabled = currentPage === totalPages;
+                prevBtn.disabled = currentPage <= 1;
+                nextBtn.disabled = currentPage >= totalPages;
             }
 
             function showPage(page) {
                 const start = (page - 1) * rowsPerPage;
                 const end = start + rowsPerPage;
-                
+
                 rows.forEach(row => {
                     row.style.display = 'none';
                 });
@@ -527,28 +567,26 @@ const htmlTemplate = `<!DOCTYPE html>
 
             function filterTable() {
                 const filterValues = {
-                    srcIP: filters.srcIP.value.toLowerCase(),
-                    dstIP: filters.dstIP.value.toLowerCase(),
-                    srcPort: filters.srcPort.value.toLowerCase(),
-                    dstPort: filters.dstPort.value.toLowerCase(),
-                    proto: filters.proto.value.toLowerCase()
+                    srcIP: filters.srcIP.value.trim().toLowerCase(),
+                    dstIP: filters.dstIP.value.trim().toLowerCase(),
+                    srcPort: filters.srcPort.value.trim().toLowerCase(),
+                    dstPort: filters.dstPort.value.trim().toLowerCase(),
+                    proto: filters.proto.value.trim().toLowerCase()
                 };
 
                 filteredRows = rows.filter(row => {
-                    const cells = row.getElementsByTagName('td');
-                    const source = cells[0].textContent.toLowerCase();
-                    const destination = cells[1].textContent.toLowerCase();
-                    const protocol = cells[2].textContent.toLowerCase();
-
-                    // Split source and destination into IP and port
-                    const [srcIP, srcPort] = source.split(':');
-                    const [dstIP, dstPort] = destination.split(':');
+                    const srcIP = (row.dataset.sourceIp || '').toLowerCase();
+                    const srcPort = (row.dataset.sourcePort || '').toLowerCase();
+                    const dstIP = (row.dataset.dstIp || '').toLowerCase();
+                    const dstPort = (row.dataset.dstPort || '').toLowerCase();
+                    const proto = (row.dataset.proto || '').toLowerCase();
+                    const protoNum = (row.dataset.protoNum || '').toLowerCase();
 
                     return (!filterValues.srcIP || srcIP.includes(filterValues.srcIP)) &&
                            (!filterValues.dstIP || dstIP.includes(filterValues.dstIP)) &&
-                           (!filterValues.srcPort || srcPort.includes(filterValues.srcPort)) &&
-                           (!filterValues.dstPort || dstPort.includes(filterValues.dstPort)) &&
-                           (!filterValues.proto || protocol.includes(filterValues.proto));
+                           (!filterValues.srcPort || srcPort === filterValues.srcPort) &&
+                           (!filterValues.dstPort || dstPort === filterValues.dstPort) &&
+                           (!filterValues.proto || proto.includes(filterValues.proto) || protoNum === filterValues.proto);
                 });
 
                 showPage(1); // Reset to first page when filtering
@@ -580,17 +618,45 @@ const htmlTemplate = `<!DOCTYPE html>
 </body>
 </html>`
 
+type htmlConnRow struct {
+	SrcIP       string
+	SrcPort     string
+	DstIP       string
+	DstPort     string
+	Source      string
+	Destination string
+	Protocol    string
+	ProtocolNum string
+	Bytes       int64
+	Packets     int
+}
+
+type htmlTopConnRow struct {
+	Source      string
+	Destination string
+	Protocol    string
+	Bytes       int64
+	Packets     int
+}
+
 type htmlReportData struct {
 	TotalPackets        int
-	TotalBytes          int
-	AvgPacketSize       int
+	TotalBytes          int64
+	AvgPacketSize       int64
 	Duration            string
 	TCPPackets          int
 	UDPPackets          int
 	EthernetPackets     int
 	NonEthernetPackets  int
-	AvgPacketsPerSecond int
-	AvgThroughput       float64
+	TotalTCPConns       int
+	AvgTCPConnsPerSec   string
+	PeakTCPConnsPerSec  int
+	MidStreamTCPPackets int
+	TotalUDPConns       int
+	AvgUDPConnsPerSec   string
+	PeakUDPConnsPerSec  int
+	AvgPacketsPerSecond string
+	AvgThroughput       string
 	ProtocolTypes       []struct {
 		Name  string
 		Count int
@@ -604,14 +670,8 @@ type htmlReportData struct {
 		Range string
 		Count int
 	}
-	TopConnections []struct {
-		Source      string
-		Destination string
-		Protocol    string
-		Bytes       int
-		Packets     int
-	}
-	TopSourceIPs []struct {
+	TopConnections []htmlTopConnRow
+	TopSourceIPs   []struct {
 		IP    string
 		Count int
 	}
@@ -619,37 +679,50 @@ type htmlReportData struct {
 		IP    string
 		Count int
 	}
-	AllConnections []struct {
-		Source      string
-		Destination string
-		Protocol    string
-		Bytes       int
-		Packets     int
-	}
-	Timestamp string
+	AllConnections []htmlConnRow
+	Timestamp      string
 }
 
 func generateHTMLReport(filename string) error {
-	// Calculate total packets and duration
-	var totalPackets int
-	var firstPacketTime, lastPacketTime int
-	for t := range ppsStats {
-		totalPackets += ppsStats[t]
-		if firstPacketTime == 0 || t < firstPacketTime {
-			firstPacketTime = t
-		}
-		if t > lastPacketTime {
-			lastPacketTime = t
+	var avgPacketSize int64
+	if totalPackets > 0 {
+		avgPacketSize = totalBytes / int64(totalPackets)
+	}
+
+	duration := captureDuration()
+	avgPacketsPerSecond := 0.0
+	avgThroughput := 0.0
+	if duration > 0 {
+		secs := duration.Seconds()
+		avgPacketsPerSecond = float64(totalPackets) / secs
+		avgThroughput = float64(totalBytes) * 8 / 1_000_000 / secs
+	}
+
+	// Connection statistics
+	totalTCPConns := 0
+	peakTCPConnsPerSec := 0
+	for _, count := range newTCPConnectionsCreated {
+		totalTCPConns += count
+		if count > peakTCPConnsPerSec {
+			peakTCPConnsPerSec = count
 		}
 	}
-	duration := time.Duration(lastPacketTime-firstPacketTime) * time.Second
+	avgTCPConnsPerSec := 0.0
+	if duration > 0 {
+		avgTCPConnsPerSec = float64(totalTCPConns) / duration.Seconds()
+	}
 
-	// Calculate average packets per second and throughput
-	avgPacketsPerSecond := 0
-	avgThroughput := 0.0
-	if duration.Seconds() > 0 {
-		avgPacketsPerSecond = int(float64(totalPackets) / duration.Seconds())
-		avgThroughput = float64(totalBytes) * 8 / 1000000 / duration.Seconds() // Convert to Mbps
+	totalUDPConns := 0
+	peakUDPConnsPerSec := 0
+	for _, count := range udpConnectionsStats {
+		totalUDPConns += count
+		if count > peakUDPConnsPerSec {
+			peakUDPConnsPerSec = count
+		}
+	}
+	avgUDPConnsPerSec := 0.0
+	if duration > 0 {
+		avgUDPConnsPerSec = float64(totalUDPConns) / duration.Seconds()
 	}
 
 	// Prepare packet size stats
@@ -663,7 +736,6 @@ func generateHTMLReport(filename string) error {
 		Count int
 	}
 
-	// Find max count for scaling
 	maxCount := 0
 	for _, count := range packetLengthStats {
 		if count > maxCount {
@@ -671,180 +743,122 @@ func generateHTMLReport(filename string) error {
 		}
 	}
 
-	// Sort packet sizes
 	var sizes []int
 	for size := range packetLengthStats {
 		sizes = append(sizes, size)
 	}
 	sort.Ints(sizes)
 
-	// Generate bars and stats
 	for _, size := range sizes {
 		count := packetLengthStats[size]
 		height := 0.0
 		if maxCount > 0 {
 			height = float64(count) / float64(maxCount) * 100
 		}
+		label := formatPacketSizeBucket(size) + " bytes"
 		packetSizeBars = append(packetSizeBars, struct {
 			Height float64
 			Label  string
 			Count  int
 		}{
 			Height: height,
-			Label:  fmt.Sprintf("≤ %d bytes", size),
+			Label:  label,
 			Count:  count,
 		})
-
 		packetSizeStats = append(packetSizeStats, struct {
 			Range string
 			Count int
 		}{
-			Range: fmt.Sprintf("≤ %d bytes", size),
+			Range: label,
 			Count: count,
 		})
 	}
 
-	// Prepare top connections
-	var topConnections []struct {
-		Source      string
-		Destination string
-		Protocol    string
-		Bytes       int
-		Packets     int
+	// Prepare deterministic sorted connections for Top Connections and All Connections
+	conns := sortedConnections()
+	topN := 10
+	if len(conns) < topN {
+		topN = len(conns)
 	}
 
-	type connBytes struct {
-		hash  int
-		bytes int
-	}
-	var conns []connBytes
-	for hash, conn := range connectionTable {
-		conns = append(conns, connBytes{hash, conn[0].account.bytes})
-	}
-	sort.Slice(conns, func(i, j int) bool {
-		return conns[i].bytes > conns[j].bytes
-	})
-
-	n := 10
-	if len(conns) < n {
-		n = len(conns)
+	topConnections := make([]htmlTopConnRow, 0, topN)
+	for i := 0; i < topN; i++ {
+		conn := conns[i]
+		topConnections = append(topConnections, htmlTopConnRow{
+			Source:      formatHostPort(conn.srcAddr, conn.srcPort),
+			Destination: formatHostPort(conn.dstAddr, conn.dstPort),
+			Protocol:    protocolName(conn.protocol),
+			Bytes:       conn.account.bytes,
+			Packets:     conn.account.packets,
+		})
 	}
 
-	for i := 0; i < n; i++ {
-		conn := connectionTable[conns[i].hash][0]
-		proto := "TCP"
-		if conn.protocol == 17 {
-			proto = "UDP"
-		}
-		topConnections = append(topConnections, struct {
-			Source      string
-			Destination string
-			Protocol    string
-			Bytes       int
-			Packets     int
-		}{
-			Source:      fmt.Sprintf("%s:%d", conn.srcAddr.String(), conn.srcPort),
-			Destination: fmt.Sprintf("%s:%d", conn.dstAddr.String(), conn.dstPort),
-			Protocol:    proto,
+	allConnections := make([]htmlConnRow, 0, len(conns))
+	for _, conn := range conns {
+		allConnections = append(allConnections, htmlConnRow{
+			SrcIP:       conn.srcAddr.String(),
+			SrcPort:     strconv.Itoa(int(conn.srcPort)),
+			DstIP:       conn.dstAddr.String(),
+			DstPort:     strconv.Itoa(int(conn.dstPort)),
+			Source:      formatHostPort(conn.srcAddr, conn.srcPort),
+			Destination: formatHostPort(conn.dstAddr, conn.dstPort),
+			Protocol:    protocolName(conn.protocol),
+			ProtocolNum: strconv.Itoa(int(conn.protocol)),
 			Bytes:       conn.account.bytes,
 			Packets:     conn.account.packets,
 		})
 	}
 
 	// Prepare top source IPs
-	ipCounts := make(map[string]int)
-	for _, conn := range connectionTable {
-		ipCounts[conn[0].srcAddr.String()]++
+	srcIPCounts := make(map[string]int)
+	dstIPCounts := make(map[string]int)
+	for _, conn := range conns {
+		srcIPCounts[conn.srcAddr.String()]++
+		dstIPCounts[conn.dstAddr.String()]++
 	}
 
 	type ipCount struct {
 		ip    string
 		count int
 	}
-	var sourceIPs []ipCount
-	for ip, count := range ipCounts {
-		sourceIPs = append(sourceIPs, ipCount{ip, count})
-	}
-	sort.Slice(sourceIPs, func(i, j int) bool {
-		return sourceIPs[i].count > sourceIPs[j].count
-	})
-
-	var topSourceIPs []struct {
+	sortIPCounts := func(m map[string]int) []struct {
 		IP    string
 		Count int
-	}
-	n = 10
-	if len(sourceIPs) < n {
-		n = len(sourceIPs)
-	}
-	for i := 0; i < n; i++ {
-		topSourceIPs = append(topSourceIPs, struct {
+	} {
+		list := make([]ipCount, 0, len(m))
+		for ip, count := range m {
+			list = append(list, ipCount{ip, count})
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].count != list[j].count {
+				return list[i].count > list[j].count
+			}
+			return list[i].ip < list[j].ip
+		})
+		n := 10
+		if len(list) < n {
+			n = len(list)
+		}
+		out := make([]struct {
 			IP    string
 			Count int
-		}{
-			IP:    sourceIPs[i].ip,
-			Count: sourceIPs[i].count,
-		})
+		}, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, struct {
+				IP    string
+				Count int
+			}{
+				IP:    list[i].ip,
+				Count: list[i].count,
+			})
+		}
+		return out
 	}
 
-	// Prepare top destination IPs
-	ipCounts = make(map[string]int)
-	for _, conn := range connectionTable {
-		ipCounts[conn[0].dstAddr.String()]++
-	}
+	topSourceIPs := sortIPCounts(srcIPCounts)
+	topDestIPs := sortIPCounts(dstIPCounts)
 
-	var destIPs []ipCount
-	for ip, count := range ipCounts {
-		destIPs = append(destIPs, ipCount{ip, count})
-	}
-	sort.Slice(destIPs, func(i, j int) bool {
-		return destIPs[i].count > destIPs[j].count
-	})
-
-	var topDestIPs []struct {
-		IP    string
-		Count int
-	}
-	n = 10
-	if len(destIPs) < n {
-		n = len(destIPs)
-	}
-	for i := 0; i < n; i++ {
-		topDestIPs = append(topDestIPs, struct {
-			IP    string
-			Count int
-		}{
-			IP:    destIPs[i].ip,
-			Count: destIPs[i].count,
-		})
-	}
-
-	// Prepare all connections
-	var allConnections []struct {
-		Source      string
-		Destination string
-		Protocol    string
-		Bytes       int
-		Packets     int
-	}
-
-	for _, conn := range connectionTable {
-		allConnections = append(allConnections, struct {
-			Source      string
-			Destination string
-			Protocol    string
-			Bytes       int
-			Packets     int
-		}{
-			Source:      fmt.Sprintf("%s:%d", conn[0].srcAddr.String(), conn[0].srcPort),
-			Destination: fmt.Sprintf("%s:%d", conn[0].dstAddr.String(), conn[0].dstPort),
-			Protocol:    fmt.Sprintf("%d", conn[0].protocol),
-			Bytes:       conn[0].account.bytes,
-			Packets:     conn[0].account.packets,
-		})
-	}
-
-	// Prepare protocol types
+	// Prepare protocol types with deterministic tie-breaker
 	var protocolTypes []struct {
 		Name  string
 		Count int
@@ -859,21 +873,31 @@ func generateHTMLReport(filename string) error {
 		})
 	}
 	sort.Slice(protocolTypes, func(i, j int) bool {
-		return protocolTypes[i].Count > protocolTypes[j].Count
+		if protocolTypes[i].Count != protocolTypes[j].Count {
+			return protocolTypes[i].Count > protocolTypes[j].Count
+		}
+		return protocolTypes[i].Name < protocolTypes[j].Name
 	})
 
 	// Prepare report data
 	data := htmlReportData{
 		TotalPackets:        totalPackets,
 		TotalBytes:          totalBytes,
-		AvgPacketSize:       totalBytes / totalPackets,
+		AvgPacketSize:       avgPacketSize,
 		Duration:            duration.String(),
 		TCPPackets:          tcpStats["count"],
 		UDPPackets:          udpStats["count"],
 		EthernetPackets:     ethernetStats["count"],
 		NonEthernetPackets:  ethernetStats["countErr"],
-		AvgPacketsPerSecond: avgPacketsPerSecond,
-		AvgThroughput:       avgThroughput,
+		TotalTCPConns:       totalTCPConns,
+		AvgTCPConnsPerSec:   fmt.Sprintf("%.2f", avgTCPConnsPerSec),
+		PeakTCPConnsPerSec:  peakTCPConnsPerSec,
+		MidStreamTCPPackets: midStreamTCPPackets,
+		TotalUDPConns:       totalUDPConns,
+		AvgUDPConnsPerSec:   fmt.Sprintf("%.2f", avgUDPConnsPerSec),
+		PeakUDPConnsPerSec:  peakUDPConnsPerSec,
+		AvgPacketsPerSecond: fmt.Sprintf("%.2f", avgPacketsPerSecond),
+		AvgThroughput:       fmt.Sprintf("%.2f", avgThroughput),
 		ProtocolTypes:       protocolTypes,
 		PacketSizeBars:      packetSizeBars,
 		PacketSizeStats:     packetSizeStats,
@@ -894,10 +918,14 @@ func generateHTMLReport(filename string) error {
 	if err != nil {
 		return fmt.Errorf("error creating file: %v", err)
 	}
-	defer file.Close()
 
 	if err := tmpl.Execute(file, data); err != nil {
+		_ = file.Close()
 		return fmt.Errorf("error executing template: %v", err)
+	}
+
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("error closing file: %v", err)
 	}
 
 	return nil

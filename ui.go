@@ -134,9 +134,10 @@ func initialModel() model {
 }
 
 func getInitialConnections() []connection {
-	var conns []connection
-	for _, connSlice := range connectionTable {
-		conns = append(conns, connSlice[0])
+	sorted := sortedConnections()
+	conns := make([]connection, 0, len(sorted))
+	for _, conn := range sorted {
+		conns = append(conns, *conn)
 	}
 	return conns
 }
@@ -149,43 +150,43 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch msg.String() {
-		case "ctrl+c", "q":
+		case "ctrl+c":
 			return m, tea.Quit
-		case "left":
+		case "q":
 			if !m.editing {
-				if m.activeTab > 0 {
-					m.activeTab--
-				}
+				return m, tea.Quit
+			}
+			// Allow 'q' to be typed when editing filter text (e.g. protocol).
+			if m.activeFilter == proto {
+				m.protoFilter += "q"
+				m.applyFilters()
+				m.scrollPos = 0
+			}
+		case "left":
+			if !m.editing && m.activeTab > 0 {
+				m.activeTab--
 			}
 		case "right":
-			if !m.editing {
-				if m.activeTab < len(m.tabs)-1 {
-					m.activeTab++
-				}
+			if !m.editing && m.activeTab < len(m.tabs)-1 {
+				m.activeTab++
 			}
 		case "up":
 			if m.activeTab == 6 { // Connection Browser tab
 				if m.editing {
-					// Handle filter editing
 					if m.activeFilter > srcIP {
 						m.activeFilter--
 					}
-				} else {
-					// Handle scrolling
-					if m.scrollPos > 0 {
-						m.scrollPos--
-					}
+				} else if m.scrollPos > 0 {
+					m.scrollPos--
 				}
 			}
 		case "down":
 			if m.activeTab == 6 { // Connection Browser tab
 				if m.editing {
-					// Handle filter editing
 					if m.activeFilter < proto {
 						m.activeFilter++
 					}
 				} else {
-					// Handle scrolling
 					maxScroll := len(m.filteredConns) - 10 // Show 10 connections at a time
 					if m.scrollPos < maxScroll {
 						m.scrollPos++
@@ -197,57 +198,73 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.editing = !m.editing
 				if !m.editing {
 					m.applyFilters()
-					m.scrollPos = 0 // Reset scroll position when filters change
+					m.scrollPos = 0
 				}
 			}
 		case "esc":
 			if m.editing {
 				m.editing = false
+				m.applyFilters()
+				m.scrollPos = 0
 			}
 		case "backspace":
 			if m.editing {
+				changed := false
 				switch m.activeFilter {
 				case srcIP:
-					if len(m.srcIPFilter) > 0 {
-						m.srcIPFilter = m.srcIPFilter[:len(m.srcIPFilter)-1]
+					if m.srcIPFilter != "" {
+						m.srcIPFilter = trimLastRune(m.srcIPFilter)
+						changed = true
 					}
 				case dstIP:
-					if len(m.dstIPFilter) > 0 {
-						m.dstIPFilter = m.dstIPFilter[:len(m.dstIPFilter)-1]
+					if m.dstIPFilter != "" {
+						m.dstIPFilter = trimLastRune(m.dstIPFilter)
+						changed = true
 					}
 				case srcPort:
-					if len(m.srcPortFilter) > 0 {
-						m.srcPortFilter = m.srcPortFilter[:len(m.srcPortFilter)-1]
+					if m.srcPortFilter != "" {
+						m.srcPortFilter = trimLastRune(m.srcPortFilter)
+						changed = true
 					}
 				case dstPort:
-					if len(m.dstPortFilter) > 0 {
-						m.dstPortFilter = m.dstPortFilter[:len(m.dstPortFilter)-1]
+					if m.dstPortFilter != "" {
+						m.dstPortFilter = trimLastRune(m.dstPortFilter)
+						changed = true
 					}
 				case proto:
-					if len(m.protoFilter) > 0 {
-						m.protoFilter = m.protoFilter[:len(m.protoFilter)-1]
+					if m.protoFilter != "" {
+						m.protoFilter = trimLastRune(m.protoFilter)
+						changed = true
 					}
+				}
+				if changed {
+					m.applyFilters()
+					m.scrollPos = 0
 				}
 			}
 		default:
-			if m.editing {
+			if m.editing && msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
+				var added string
 				switch m.activeFilter {
 				case srcIP:
-					m.srcIPFilter += msg.String()
+					added = filterRunes(msg.Runes, isIPFilterRune)
+					m.srcIPFilter += added
 				case dstIP:
-					m.dstIPFilter += msg.String()
+					added = filterRunes(msg.Runes, isIPFilterRune)
+					m.dstIPFilter += added
 				case srcPort:
-					if isNumeric(msg.String()) {
-						m.srcPortFilter += msg.String()
-					}
+					added = filterRunes(msg.Runes, isASCIIDigit)
+					m.srcPortFilter += added
 				case dstPort:
-					if isNumeric(msg.String()) {
-						m.dstPortFilter += msg.String()
-					}
+					added = filterRunes(msg.Runes, isASCIIDigit)
+					m.dstPortFilter += added
 				case proto:
-					if isNumeric(msg.String()) {
-						m.protoFilter += msg.String()
-					}
+					added = filterRunes(msg.Runes, isASCIIAlphaNum)
+					m.protoFilter += added
+				}
+				if added != "" {
+					m.applyFilters()
+					m.scrollPos = 0
 				}
 			}
 		}
@@ -255,44 +272,77 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func isNumeric(s string) bool {
-	_, err := strconv.Atoi(s)
-	return err == nil
+func trimLastRune(s string) string {
+	runes := []rune(s)
+	if len(runes) == 0 {
+		return ""
+	}
+	return string(runes[:len(runes)-1])
+}
+
+func filterRunes(runes []rune, allow func(rune) bool) string {
+	var b strings.Builder
+	for _, r := range runes {
+		if allow(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isASCIIDigit(r rune) bool {
+	return r >= '0' && r <= '9'
+}
+
+func isASCIIAlphaNum(r rune) bool {
+	return isASCIIDigit(r) || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+func isIPFilterRune(r rune) bool {
+	return isASCIIDigit(r) || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') || r == '.' || r == ':' || r == '[' || r == ']'
 }
 
 func (m *model) applyFilters() {
-	var filtered []connection
-	for _, connSlice := range connectionTable {
-		conn := connSlice[0]
-		if m.matchesFilters(conn) {
-			filtered = append(filtered, conn)
+	sorted := sortedConnections()
+	filtered := make([]connection, 0, len(sorted))
+	for _, conn := range sorted {
+		if m.matchesFilters(*conn) {
+			filtered = append(filtered, *conn)
 		}
 	}
 	m.filteredConns = filtered
 }
 
 func (m *model) matchesFilters(conn connection) bool {
-	if m.srcIPFilter != "" && !strings.Contains(conn.srcAddr.String(), m.srcIPFilter) {
-		return false
+	if m.srcIPFilter != "" {
+		f := strings.ToLower(strings.Trim(m.srcIPFilter, "[]"))
+		if f != "" && !strings.Contains(strings.ToLower(conn.srcAddr.String()), f) {
+			return false
+		}
 	}
-	if m.dstIPFilter != "" && !strings.Contains(conn.dstAddr.String(), m.dstIPFilter) {
-		return false
+	if m.dstIPFilter != "" {
+		f := strings.ToLower(strings.Trim(m.dstIPFilter, "[]"))
+		if f != "" && !strings.Contains(strings.ToLower(conn.dstAddr.String()), f) {
+			return false
+		}
 	}
 	if m.srcPortFilter != "" {
 		port, err := strconv.Atoi(m.srcPortFilter)
-		if err == nil && int(conn.srcPort) != port {
+		if err != nil || int(conn.srcPort) != port {
 			return false
 		}
 	}
 	if m.dstPortFilter != "" {
 		port, err := strconv.Atoi(m.dstPortFilter)
-		if err == nil && int(conn.dstPort) != port {
+		if err != nil || int(conn.dstPort) != port {
 			return false
 		}
 	}
 	if m.protoFilter != "" {
-		proto, err := strconv.Atoi(m.protoFilter)
-		if err == nil && int(conn.protocol) != proto {
+		f := strings.ToLower(m.protoFilter)
+		protoStr := strings.ToLower(protocolName(conn.protocol))
+		protoNum := strconv.Itoa(int(conn.protocol))
+		if !strings.Contains(protoStr, f) && protoNum != f {
 			return false
 		}
 	}
@@ -350,7 +400,7 @@ func (m model) renderConnectionBrowser() string {
 
 	// Filters section with improved visual hierarchy
 	content = append(content, headerStyle.Render("Filters"))
-	content = append(content, metricLabelStyle.Render("Press Enter to edit, Esc to finish"))
+	content = append(content, metricLabelStyle.Render("Press Enter to edit, Enter/Esc to finish (filters update live)"))
 	content = append(content, "")
 
 	filterLabels := []struct {
@@ -390,6 +440,9 @@ func (m model) renderConnectionBrowser() string {
 
 	// Calculate visible range
 	start := m.scrollPos
+	if start > len(m.filteredConns) {
+		start = len(m.filteredConns)
+	}
 	end := start + 10
 	if end > len(m.filteredConns) {
 		end = len(m.filteredConns)
@@ -398,13 +451,11 @@ func (m model) renderConnectionBrowser() string {
 	// Render visible connections with improved formatting
 	for i := start; i < end; i++ {
 		conn := m.filteredConns[i]
-		line := fmt.Sprintf("%d. %s:%d → %s:%d (%d) [%d/%d]",
+		line := fmt.Sprintf("%d. %s → %s (%s) [%d/%d]",
 			i+1,
-			conn.srcAddr.String(),
-			conn.srcPort,
-			conn.dstAddr.String(),
-			conn.dstPort,
-			conn.protocol,
+			formatHostPort(conn.srcAddr, conn.srcPort),
+			formatHostPort(conn.dstAddr, conn.dstPort),
+			protocolName(conn.protocol),
 			conn.account.bytes,
 			conn.account.packets)
 		content = append(content, metricStyle.Render(line))
@@ -451,37 +502,32 @@ func (m model) renderPacketStats() string {
 		count := packetLengthStats[k]
 		barLength := (count * barWidth) / maxCount
 		bar := strings.Repeat("█", barLength)
-		stats = append(stats, metricStyle.Render(fmt.Sprintf("≤ %-5d: %-6d %s", k, count, bar)))
+		stats = append(stats, metricStyle.Render(fmt.Sprintf("%-7s: %-6d %s", formatPacketSizeBucket(k), count, bar)))
 	}
 
 	stats = append(stats, "")
 	stats = append(stats, sectionStyle.Render("Performance Metrics"))
 	stats = append(stats, "")
 
-	// Calculate metrics
-	totalPackets := 0
-	for _, j := range ppsStats {
-		totalPackets += j
+	var avgPacketSize int64
+	if totalPackets > 0 {
+		avgPacketSize = totalBytes / int64(totalPackets)
 	}
 
-	var e []int
-	for f := range ppsStats {
-		e = append(e, f)
+	dur := captureDuration()
+	packetRate := 0.0
+	avgThroughputMbps := 0.0
+	if dur > 0 {
+		secs := dur.Seconds()
+		packetRate = float64(totalPackets) / secs
+		avgThroughputMbps = float64(totalBytes) * 8 / 1_000_000 / secs
 	}
-	sort.Ints(e)
-	firstPacketTime := e[0]
-	lastPacketTime := e[len(e)-1]
-	totalTime := lastPacketTime - firstPacketTime
-
-	packetRate := totalPackets / totalTime
-	averagePacketSize := totalBytes / totalPackets
-	averageThrougput := totalBytes / totalTime
 
 	// Render metrics with improved formatting
 	stats = append(stats, metricLabelStyle.Render("Total Packets: ")+metricValueStyle.Render(fmt.Sprintf("%d", totalPackets)))
-	stats = append(stats, metricLabelStyle.Render("Average Packet Size: ")+metricValueStyle.Render(fmt.Sprintf("%d bytes", averagePacketSize)))
-	stats = append(stats, metricLabelStyle.Render("Average Packets/Second: ")+metricValueStyle.Render(fmt.Sprintf("%d", packetRate)))
-	stats = append(stats, metricLabelStyle.Render("Average Throughput: ")+metricValueStyle.Render(fmt.Sprintf("%.2f Mbps", float64(averageThrougput)*0.000008)))
+	stats = append(stats, metricLabelStyle.Render("Average Packet Size: ")+metricValueStyle.Render(fmt.Sprintf("%d bytes", avgPacketSize)))
+	stats = append(stats, metricLabelStyle.Render("Average Packets/Second: ")+metricValueStyle.Render(fmt.Sprintf("%.2f", packetRate)))
+	stats = append(stats, metricLabelStyle.Render("Average Throughput: ")+metricValueStyle.Render(fmt.Sprintf("%.2f Mbps", avgThroughputMbps)))
 
 	return tableStyle.Render(strings.Join(stats, "\n"))
 }
@@ -515,14 +561,7 @@ func (m model) renderConnStats() string {
 	stats = append(stats, sectionStyle.Render("Connection Statistics"))
 	stats = append(stats, "")
 
-	var e []int
-	for f := range ppsStats {
-		e = append(e, f)
-	}
-	sort.Ints(e)
-	firstPacketTime := e[0]
-	lastPacketTime := e[len(e)-1]
-	totalTime := lastPacketTime - firstPacketTime
+	dur := captureDuration()
 
 	// TCP stats
 	totalTCPConns := 0
@@ -533,7 +572,10 @@ func (m model) renderConnStats() string {
 			maxTCPConnsSec = j
 		}
 	}
-	tcpConnsPerSecond := totalTCPConns / totalTime
+	tcpConnsPerSecond := 0.0
+	if dur > 0 {
+		tcpConnsPerSecond = float64(totalTCPConns) / dur.Seconds()
+	}
 
 	// UDP stats
 	totalUDPConns := 0
@@ -544,24 +586,29 @@ func (m model) renderConnStats() string {
 			maxUDPConnsSec = j
 		}
 	}
-	udpConnsPerSecond := totalUDPConns / totalTime
+	udpConnsPerSecond := 0.0
+	if dur > 0 {
+		udpConnsPerSecond = float64(totalUDPConns) / dur.Seconds()
+	}
 
 	stats = append(stats, headerStyle.Render("TCP Connections:"))
 	stats = append(stats, metricLabelStyle.Render("  Total: ")+metricValueStyle.Render(fmt.Sprintf("%d", totalTCPConns)))
-	stats = append(stats, metricLabelStyle.Render("  Average per second: ")+metricValueStyle.Render(fmt.Sprintf("%d", tcpConnsPerSecond)))
+	stats = append(stats, metricLabelStyle.Render("  Average per second: ")+metricValueStyle.Render(fmt.Sprintf("%.2f", tcpConnsPerSecond)))
 	stats = append(stats, metricLabelStyle.Render("  Peak per second: ")+metricValueStyle.Render(fmt.Sprintf("%d", maxTCPConnsSec)))
+	stats = append(stats, metricLabelStyle.Render("  Mid-stream packets (no SYN): ")+metricValueStyle.Render(fmt.Sprintf("%d", midStreamTCPPackets)))
 
 	stats = append(stats, "")
 	stats = append(stats, headerStyle.Render("UDP Connections:"))
 	stats = append(stats, metricLabelStyle.Render("  Total: ")+metricValueStyle.Render(fmt.Sprintf("%d", totalUDPConns)))
-	stats = append(stats, metricLabelStyle.Render("  Average per second: ")+metricValueStyle.Render(fmt.Sprintf("%d", udpConnsPerSecond)))
+	stats = append(stats, metricLabelStyle.Render("  Average per second: ")+metricValueStyle.Render(fmt.Sprintf("%.2f", udpConnsPerSecond)))
 	stats = append(stats, metricLabelStyle.Render("  Peak per second: ")+metricValueStyle.Render(fmt.Sprintf("%d", maxUDPConnsSec)))
 
 	return tableStyle.Render(strings.Join(stats, "\n"))
 }
 
 func (m model) renderTopConns() string {
-	if len(connectionTable) < 1 {
+	conns := sortedConnections()
+	if len(conns) < 1 {
 		return metricStyle.Render("No connection data available")
 	}
 
@@ -569,33 +616,17 @@ func (m model) renderTopConns() string {
 	stats = append(stats, sectionStyle.Render("Top Connections by Bytes"))
 	stats = append(stats, "")
 
-	// Sort connections by bytes
-	type connBytes struct {
-		hash  int
-		bytes int
-	}
-	var conns []connBytes
-	for hash, conn := range connectionTable {
-		conns = append(conns, connBytes{hash, conn[0].account.bytes})
-	}
-	sort.Slice(conns, func(i, j int) bool {
-		return conns[i].bytes > conns[j].bytes
-	})
-
-	// Take top 10
 	n := 10
 	if len(conns) < n {
 		n = len(conns)
 	}
 
 	for i := 0; i < n; i++ {
-		conn := connectionTable[conns[i].hash][0]
-		line := fmt.Sprintf("%d. %s:%d → %s:%d (%d bytes, %d packets)",
+		conn := conns[i]
+		line := fmt.Sprintf("%d. %s → %s (%d bytes, %d packets)",
 			i+1,
-			conn.srcAddr.String(),
-			conn.srcPort,
-			conn.dstAddr.String(),
-			conn.dstPort,
+			formatHostPort(conn.srcAddr, conn.srcPort),
+			formatHostPort(conn.dstAddr, conn.dstPort),
 			conn.account.bytes,
 			conn.account.packets)
 		stats = append(stats, metricStyle.Render(line))
@@ -619,10 +650,12 @@ func (m model) renderTopSrc() string {
 	// Count source IPs
 	ipCounts := make(map[string]int)
 	for _, conn := range connectionTable {
-		ipCounts[conn[0].srcAddr.String()]++
+		if conn != nil {
+			ipCounts[conn.srcAddr.String()]++
+		}
 	}
 
-	// Sort IPs by count
+	// Sort IPs by count with deterministic tie-breaker
 	type ipCount struct {
 		ip    string
 		count int
@@ -632,7 +665,10 @@ func (m model) renderTopSrc() string {
 		ips = append(ips, ipCount{ip, count})
 	}
 	sort.Slice(ips, func(i, j int) bool {
-		return ips[i].count > ips[j].count
+		if ips[i].count != ips[j].count {
+			return ips[i].count > ips[j].count
+		}
+		return ips[i].ip < ips[j].ip
 	})
 
 	// Take top 10
@@ -664,10 +700,12 @@ func (m model) renderTopDst() string {
 	// Count destination IPs
 	ipCounts := make(map[string]int)
 	for _, conn := range connectionTable {
-		ipCounts[conn[0].dstAddr.String()]++
+		if conn != nil {
+			ipCounts[conn.dstAddr.String()]++
+		}
 	}
 
-	// Sort IPs by count
+	// Sort IPs by count with deterministic tie-breaker
 	type ipCount struct {
 		ip    string
 		count int
@@ -677,7 +715,10 @@ func (m model) renderTopDst() string {
 		ips = append(ips, ipCount{ip, count})
 	}
 	sort.Slice(ips, func(i, j int) bool {
-		return ips[i].count > ips[j].count
+		if ips[i].count != ips[j].count {
+			return ips[i].count > ips[j].count
+		}
+		return ips[i].ip < ips[j].ip
 	})
 
 	// Take top 10
