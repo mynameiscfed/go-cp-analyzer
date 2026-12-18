@@ -15,17 +15,25 @@ import (
 var (
 	pFile                    = flag.String("r", "", "pcap `file name` ")
 	htmlOut                  = flag.String("html-out", "", "output HTML report to `file`")
+	captureFile              string
 	totalBytes               int64
 	totalPackets             int
+	truncatedPackets         int
 	hasPacketTime            bool
 	firstPacketTime          time.Time
 	lastPacketTime           time.Time
 	packetLengthStats        = make(map[int]int)
 	ppsStats                 = make(map[int64]int)
+	bpsStats                 = make(map[int64]int64)
 	ethernetStats            = make(map[string]int)
 	etherType                = make(map[string]int)
 	tcpStats                 = make(map[string]int)
 	udpStats                 = make(map[string]int)
+	tcpFlagCounts            = make(map[string]int)
+	vlanStats                = make(map[uint16]int)
+	icmpStats                = make(map[string]int)
+	icmpErrorPackets         int
+	arpStats                 = make(map[string]int)
 	connectionTable          = make(connTable)
 	newTCPConnectionsCreated = make(map[int64]int)
 	udpConnectionsStats      = make(map[int64]int)
@@ -34,17 +42,25 @@ var (
 
 // resetStats resets all package-level capture metrics and tables.
 func resetStats() {
+	captureFile = ""
 	totalBytes = 0
 	totalPackets = 0
+	truncatedPackets = 0
 	hasPacketTime = false
 	firstPacketTime = time.Time{}
 	lastPacketTime = time.Time{}
 	packetLengthStats = make(map[int]int)
 	ppsStats = make(map[int64]int)
+	bpsStats = make(map[int64]int64)
 	ethernetStats = make(map[string]int)
 	etherType = make(map[string]int)
 	tcpStats = make(map[string]int)
 	udpStats = make(map[string]int)
+	tcpFlagCounts = make(map[string]int)
+	vlanStats = make(map[uint16]int)
+	icmpStats = make(map[string]int)
+	icmpErrorPackets = 0
+	arpStats = make(map[string]int)
 	connectionTable = make(connTable)
 	newTCPConnectionsCreated = make(map[int64]int)
 	udpConnectionsStats = make(map[int64]int)
@@ -75,6 +91,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
+	captureFile = *pFile
 
 	// Open pcap file
 	handle, err := pcap.OpenOffline(*pFile)
@@ -98,7 +115,7 @@ func main() {
 	}
 
 	// Initialize and run the UI
-	p := tea.NewProgram(initialModel())
+	p := tea.NewProgram(initialModel(), tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		log.Fatal(err)
 	}

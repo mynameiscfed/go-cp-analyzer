@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"time"
@@ -18,15 +19,19 @@ const htmlTemplate = `<!DOCTYPE html>
     <style>
         :root {
             --primary-color: #00B4D8;
-            --background-color:rgb(62, 62, 62);
+            --background-color: #1E1E1E;
             --text-color: #FFFFFF;
+            --muted-color: #9CA3AF;
             --card-background: #2D2D2D;
             --border-color: #3D3D3D;
+            --ok-color: #34D399;
+            --warn-color: #F59E0B;
+            --danger-color: #F87171;
         }
 
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-            line-height: 1.6;
+            line-height: 1.5;
             margin: 0;
             padding: 20px;
             background-color: var(--background-color);
@@ -34,22 +39,22 @@ const htmlTemplate = `<!DOCTYPE html>
         }
 
         .container {
-            max-width: 1200px;
+            max-width: 1320px;
             margin: 0 auto;
         }
 
         h1 {
             color: var(--primary-color);
             text-align: center;
-            margin-bottom: 2rem;
+            margin-bottom: 1.5rem;
         }
 
         .card {
             background-color: var(--card-background);
             border-radius: 8px;
-            padding: 1.5rem;
-            margin-bottom: 1.5rem;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+            padding: 1.25rem;
+            margin-bottom: 1.25rem;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
         }
 
         .card h2 {
@@ -60,39 +65,63 @@ const htmlTemplate = `<!DOCTYPE html>
 
         .metric-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 1rem;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 0.85rem;
         }
 
         .metric {
             background-color: var(--background-color);
-            padding: 1rem;
+            padding: 0.85rem;
             border-radius: 4px;
             border: 1px solid var(--border-color);
         }
 
         .metric-label {
-            color: #888;
-            font-size: 0.9rem;
-            margin-bottom: 0.5rem;
+            color: var(--muted-color);
+            font-size: 0.85rem;
+            margin-bottom: 0.35rem;
         }
 
         .metric-value {
-            font-size: 1.2rem;
+            font-size: 1.15rem;
             font-weight: bold;
             color: var(--primary-color);
         }
 
+        .metric-sub {
+            font-size: 0.8rem;
+            color: var(--muted-color);
+            margin-top: 0.2rem;
+        }
+
+        .metric-ok { color: var(--ok-color); }
+        .metric-warn { color: var(--warn-color); }
+        .metric-danger { color: var(--danger-color); }
+
+        .badge {
+            display: inline-block;
+            padding: 0.15rem 0.45rem;
+            border-radius: 4px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            background-color: #374151;
+            color: var(--text-color);
+        }
+        .badge-reset { background-color: rgba(248, 113, 113, 0.2); color: var(--danger-color); }
+        .badge-warn { background-color: rgba(245, 158, 11, 0.2); color: var(--warn-color); }
+        .badge-ok { background-color: rgba(52, 211, 153, 0.2); color: var(--ok-color); }
+
         table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 1rem;
+            margin-top: 0.85rem;
         }
 
         th, td {
-            padding: 0.75rem;
+            padding: 0.65rem 0.75rem;
             text-align: left;
             border-bottom: 1px solid var(--border-color);
+            font-size: 0.9rem;
         }
 
         th {
@@ -100,8 +129,13 @@ const htmlTemplate = `<!DOCTYPE html>
             color: var(--primary-color);
         }
 
-        tr:hover {
-            background-color: var(--card-background);
+        th.sortable {
+            cursor: pointer;
+            user-select: none;
+        }
+
+        th.sortable:hover {
+            text-decoration: underline;
         }
 
         .histogram-container {
@@ -130,9 +164,7 @@ const htmlTemplate = `<!DOCTYPE html>
             position: relative;
         }
 
-        .bar:hover {
-            opacity: 0.8;
-        }
+        .bar:hover { opacity: 0.8; }
 
         .bar-label {
             position: absolute;
@@ -156,20 +188,15 @@ const htmlTemplate = `<!DOCTYPE html>
 
         .timestamp {
             text-align: center;
-            color: #888;
+            color: var(--muted-color);
             margin-top: 2rem;
-        }
-
-        /* Connection table styles */
-        .filter-section {
-            margin-bottom: 1rem;
         }
 
         .filter-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 1rem;
-            margin-bottom: 1rem;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 0.85rem;
+            margin-bottom: 0.85rem;
         }
 
         .filter-item {
@@ -178,16 +205,16 @@ const htmlTemplate = `<!DOCTYPE html>
         }
 
         .filter-item label {
-            color: #888;
-            font-size: 0.9rem;
-            margin-bottom: 0.5rem;
+            color: var(--muted-color);
+            font-size: 0.85rem;
+            margin-bottom: 0.35rem;
         }
 
         .filter-item input {
             background-color: var(--background-color);
             border: 1px solid var(--border-color);
             color: var(--text-color);
-            padding: 0.5rem;
+            padding: 0.45rem;
             border-radius: 4px;
             font-size: 0.9rem;
         }
@@ -197,32 +224,43 @@ const htmlTemplate = `<!DOCTYPE html>
             border-color: var(--primary-color);
         }
 
+        .preset-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 0.85rem;
+        }
+
+        .preset-btn, .copy-btn {
+            background-color: var(--background-color);
+            color: var(--text-color);
+            border: 1px solid var(--border-color);
+            padding: 0.35rem 0.7rem;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.82rem;
+        }
+
+        .preset-btn.active {
+            background-color: var(--primary-color);
+            border-color: var(--primary-color);
+            color: #111827;
+            font-weight: 600;
+        }
+
+        .copy-btn:hover, .preset-btn:hover {
+            border-color: var(--primary-color);
+        }
+
         .table-container {
             overflow-x: auto;
-            margin-top: 1rem;
-        }
-
-        #connectionTable {
-            width: 100%;
-            border-collapse: collapse;
-        }
-
-        #connectionTable th {
-            position: sticky;
-            top: 0;
-            background-color: var(--card-background);
-            z-index: 1;
+            margin-top: 0.75rem;
         }
 
         #connectionTable tbody tr:nth-child(even) {
             background-color: var(--background-color);
         }
 
-        #connectionTable tbody tr:hover {
-            background-color: var(--card-background);
-        }
-
-        /* Pagination styles */
         .pagination {
             display: flex;
             justify-content: center;
@@ -234,45 +272,43 @@ const htmlTemplate = `<!DOCTYPE html>
 
         .pagination-btn {
             background-color: var(--primary-color);
-            color: var(--text-color);
+            color: #111827;
+            font-weight: 600;
             border: none;
-            padding: 0.5rem 1rem;
+            padding: 0.45rem 0.95rem;
             border-radius: 4px;
             cursor: pointer;
             font-size: 0.9rem;
-            transition: opacity 0.2s;
-        }
-
-        .pagination-btn:hover {
-            opacity: 0.8;
         }
 
         .pagination-btn:disabled {
             background-color: var(--border-color);
+            color: var(--muted-color);
             cursor: not-allowed;
-            opacity: 0.5;
-        }
-
-        #pageInfo {
-            color: var(--text-color);
-            font-size: 0.9rem;
         }
     </style>
 </head>
 <body>
     <div class="container">
         <h1>Packet Analysis Report</h1>
-        
+
         <div class="card">
             <h2>Overview</h2>
             <div class="metric-grid">
                 <div class="metric">
+                    <div class="metric-label">Capture File</div>
+                    <div class="metric-value">{{.CaptureFile}}</div>
+                    <div class="metric-sub">{{.CaptureWindow}}</div>
+                </div>
+                <div class="metric">
                     <div class="metric-label">Total Packets</div>
                     <div class="metric-value">{{.TotalPackets}}</div>
+                    <div class="metric-sub">Truncated: {{.TruncatedPackets}}</div>
                 </div>
                 <div class="metric">
                     <div class="metric-label">Total Bytes</div>
                     <div class="metric-value">{{.TotalBytes}}</div>
+                    <div class="metric-sub">{{.TotalBytesHuman}}</div>
                 </div>
                 <div class="metric">
                     <div class="metric-label">Average Packet Size</div>
@@ -282,11 +318,51 @@ const htmlTemplate = `<!DOCTYPE html>
                     <div class="metric-label">Capture Duration</div>
                     <div class="metric-value">{{.Duration}}</div>
                 </div>
+                <div class="metric">
+                    <div class="metric-label">Packets/Second</div>
+                    <div class="metric-value">{{.AvgPacketsPerSecond}} avg</div>
+                    <div class="metric-sub">Peak: {{.PeakPPS}} pps</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Throughput</div>
+                    <div class="metric-value">{{.AvgThroughput}} Mbps</div>
+                    <div class="metric-sub">Peak: {{.PeakThroughput}} Mbps</div>
+                </div>
             </div>
         </div>
 
         <div class="card">
-            <h2>Protocol Distribution</h2>
+            <h2>Health &amp; Anomalies</h2>
+            <div class="metric-grid">
+                <div class="metric">
+                    <div class="metric-label">TCP RST Flows</div>
+                    <div class="metric-value {{if gt .Anomalies.ResetFlows 0}}metric-danger{{else}}metric-ok{{end}}">{{.Anomalies.ResetFlows}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Unanswered SYNs</div>
+                    <div class="metric-value {{if gt .Anomalies.UnansweredSYNs 0}}metric-warn{{else}}metric-ok{{end}}">{{.Anomalies.UnansweredSYNs}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Asymmetric / One-Way Flows</div>
+                    <div class="metric-value {{if gt .Anomalies.AsymmetricFlows 0}}metric-warn{{else}}metric-ok{{end}}">{{.Anomalies.AsymmetricFlows}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Mid-stream TCP Packets (no SYN)</div>
+                    <div class="metric-value {{if gt .Anomalies.MidStreamTCPPackets 0}}metric-warn{{else}}metric-ok{{end}}">{{.Anomalies.MidStreamTCPPackets}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">Truncated Packets (snaplen)</div>
+                    <div class="metric-value {{if gt .Anomalies.TruncatedPackets 0}}metric-danger{{else}}metric-ok{{end}}">{{.Anomalies.TruncatedPackets}}</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-label">ICMP Error Packets</div>
+                    <div class="metric-value {{if gt .Anomalies.ICMPErrors 0}}metric-warn{{else}}metric-ok{{end}}">{{.Anomalies.ICMPErrors}}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Protocol &amp; L2–L4 Diagnostics</h2>
             <div class="metric-grid">
                 <div class="metric">
                     <div class="metric-label">Ethernet Packets</div>
@@ -304,16 +380,69 @@ const htmlTemplate = `<!DOCTYPE html>
                     <div class="metric-label">Non-Ethernet Packets</div>
                     <div class="metric-value">{{.NonEthernetPackets}}</div>
                 </div>
+                <div class="metric">
+                    <div class="metric-label">TCP Handshake Ratio</div>
+                    <div class="metric-value">{{.HandshakeRatio}}%</div>
+                    <div class="metric-sub">SYN: {{.SYNCount}} / SYN-ACK: {{.SYNACKCount}} / RST: {{.RSTCount}}</div>
+                </div>
             </div>
             <table>
                 <tr>
-                    <th>Protocol Type</th>
+                    <th>Protocol / EtherType</th>
                     <th>Count</th>
                 </tr>
                 {{range .ProtocolTypes}}
                 <tr>
                     <td>{{.Name}}</td>
                     <td>{{.Count}}</td>
+                </tr>
+                {{end}}
+            </table>
+            {{if .VLANStats}}
+            <table>
+                <tr>
+                    <th>802.1Q VLAN ID</th>
+                    <th>Packets</th>
+                </tr>
+                {{range .VLANStats}}
+                <tr>
+                    <td>VLAN {{.ID}}</td>
+                    <td>{{.Count}}</td>
+                </tr>
+                {{end}}
+            </table>
+            {{end}}
+            {{if .ARPICMPStats}}
+            <table>
+                <tr>
+                    <th>Control Plane (ARP / ICMP)</th>
+                    <th>Count</th>
+                </tr>
+                {{range .ARPICMPStats}}
+                <tr>
+                    <td>{{.Name}}</td>
+                    <td>{{.Count}}</td>
+                </tr>
+                {{end}}
+            </table>
+            {{end}}
+        </div>
+
+        <div class="card">
+            <h2>Top Services / Destination Ports</h2>
+            <table>
+                <tr>
+                    <th>Service</th>
+                    <th>Bytes</th>
+                    <th>Packets</th>
+                    <th>Flows</th>
+                </tr>
+                {{range .TopServices}}
+                <tr>
+                    <td>{{.Key}}</td>
+                    <td>{{.Bytes}}</td>
+                    <td>{{.Packets}}</td>
+                    <td>{{.Flows}}</td>
                 </tr>
                 {{end}}
             </table>
@@ -355,24 +484,6 @@ const htmlTemplate = `<!DOCTYPE html>
 
         <div class="card">
             <h2>Packet Distribution</h2>
-            <div class="metric-grid">
-                <div class="metric">
-                    <div class="metric-label">Total Packets</div>
-                    <div class="metric-value">{{.TotalPackets}}</div>
-                </div>
-                <div class="metric">
-                    <div class="metric-label">Average Packet Size</div>
-                    <div class="metric-value">{{.AvgPacketSize}} bytes</div>
-                </div>
-                <div class="metric">
-                    <div class="metric-label">Average Packets/Second</div>
-                    <div class="metric-value">{{.AvgPacketsPerSecond}}</div>
-                </div>
-                <div class="metric">
-                    <div class="metric-label">Average Throughput</div>
-                    <div class="metric-value">{{.AvgThroughput}} Mbps</div>
-                </div>
-            </div>
             <div class="histogram-container">
                 <div class="histogram">
                     {{range .PacketSizeBars}}
@@ -404,16 +515,24 @@ const htmlTemplate = `<!DOCTYPE html>
                     <th>Source</th>
                     <th>Destination</th>
                     <th>Protocol</th>
-                    <th>Bytes</th>
+                    <th>State</th>
+                    <th>C→S</th>
+                    <th>S→C</th>
+                    <th>Total Bytes</th>
                     <th>Packets</th>
+                    <th>Duration</th>
                 </tr>
                 {{range .TopConnections}}
                 <tr>
                     <td>{{.Source}}</td>
                     <td>{{.Destination}}</td>
                     <td>{{.Protocol}}</td>
+                    <td><span class="badge {{.BadgeClass}}">{{.State}}</span></td>
+                    <td>{{.C2SBytes}}</td>
+                    <td>{{.S2CBytes}}</td>
                     <td>{{.Bytes}}</td>
                     <td>{{.Packets}}</td>
+                    <td>{{.Duration}}</td>
                 </tr>
                 {{end}}
             </table>
@@ -424,12 +543,16 @@ const htmlTemplate = `<!DOCTYPE html>
             <table>
                 <tr>
                     <th>IP Address</th>
-                    <th>Connections</th>
+                    <th>Flows</th>
+                    <th>Total Bytes</th>
+                    <th>Packets</th>
                 </tr>
                 {{range .TopSourceIPs}}
                 <tr>
                     <td>{{.IP}}</td>
                     <td>{{.Count}}</td>
+                    <td>{{.Bytes}}</td>
+                    <td>{{.Packets}}</td>
                 </tr>
                 {{end}}
             </table>
@@ -440,12 +563,16 @@ const htmlTemplate = `<!DOCTYPE html>
             <table>
                 <tr>
                     <th>IP Address</th>
-                    <th>Connections</th>
+                    <th>Flows</th>
+                    <th>Total Bytes</th>
+                    <th>Packets</th>
                 </tr>
                 {{range .TopDestIPs}}
                 <tr>
                     <td>{{.IP}}</td>
                     <td>{{.Count}}</td>
+                    <td>{{.Bytes}}</td>
+                    <td>{{.Packets}}</td>
                 </tr>
                 {{end}}
             </table>
@@ -453,28 +580,33 @@ const htmlTemplate = `<!DOCTYPE html>
 
         <div class="card">
             <h2>All Connections</h2>
-            <div class="filter-section">
-                <div class="filter-grid">
-                    <div class="filter-item">
-                        <label>Source IP:</label>
-                        <input type="text" id="srcIPFilter" placeholder="Filter by source IP">
-                    </div>
-                    <div class="filter-item">
-                        <label>Source Port:</label>
-                        <input type="text" id="srcPortFilter" placeholder="Filter by source port">
-                    </div>
-                    <div class="filter-item">
-                        <label>Destination IP:</label>
-                        <input type="text" id="dstIPFilter" placeholder="Filter by destination IP">
-                    </div>
-                    <div class="filter-item">
-                        <label>Destination Port:</label>
-                        <input type="text" id="dstPortFilter" placeholder="Filter by destination port">
-                    </div>
-                    <div class="filter-item">
-                        <label>Protocol:</label>
-                        <input type="text" id="protoFilter" placeholder="Filter by protocol (TCP, UDP, 6, 17)">
-                    </div>
+            <div class="preset-bar">
+                <button class="preset-btn active" data-preset="all">All</button>
+                <button class="preset-btn" data-preset="reset">RST Flows</button>
+                <button class="preset-btn" data-preset="unanswered">Unanswered SYNs</button>
+                <button class="preset-btn" data-preset="asymmetric">Asymmetric (1-way)</button>
+                <button class="preset-btn" data-preset="ipv6">IPv6</button>
+            </div>
+            <div class="filter-grid">
+                <div class="filter-item">
+                    <label>Source IP:</label>
+                    <input type="text" id="srcIPFilter" placeholder="Filter by source IP">
+                </div>
+                <div class="filter-item">
+                    <label>Source Port:</label>
+                    <input type="text" id="srcPortFilter" placeholder="Filter by source port">
+                </div>
+                <div class="filter-item">
+                    <label>Destination IP:</label>
+                    <input type="text" id="dstIPFilter" placeholder="Filter by destination IP">
+                </div>
+                <div class="filter-item">
+                    <label>Destination Port:</label>
+                    <input type="text" id="dstPortFilter" placeholder="Filter by destination port">
+                </div>
+                <div class="filter-item">
+                    <label>Protocol:</label>
+                    <input type="text" id="protoFilter" placeholder="TCP, UDP, 6, 17">
                 </div>
             </div>
             <div class="table-container">
@@ -484,18 +616,28 @@ const htmlTemplate = `<!DOCTYPE html>
                             <th>Source IP:Port</th>
                             <th>Destination IP:Port</th>
                             <th>Protocol</th>
-                            <th>Bytes</th>
-                            <th>Packets</th>
+                            <th class="sortable" data-sort="state">State</th>
+                            <th>C→S</th>
+                            <th>S→C</th>
+                            <th class="sortable" data-sort="bytes">Bytes</th>
+                            <th class="sortable" data-sort="packets">Packets</th>
+                            <th class="sortable" data-sort="duration">Duration</th>
+                            <th>Wireshark</th>
                         </tr>
                     </thead>
                     <tbody>
                         {{range .AllConnections}}
-                        <tr data-source-ip="{{.SrcIP}}" data-source-port="{{.SrcPort}}" data-dst-ip="{{.DstIP}}" data-dst-port="{{.DstPort}}" data-proto="{{.Protocol}}" data-proto-num="{{.ProtocolNum}}">
+                        <tr data-source-ip="{{.SrcIP}}" data-source-port="{{.SrcPort}}" data-dst-ip="{{.DstIP}}" data-dst-port="{{.DstPort}}" data-proto="{{.Protocol}}" data-proto-num="{{.ProtocolNum}}" data-state="{{.State}}" data-reset="{{.IsReset}}" data-unanswered="{{.IsUnanswered}}" data-asymmetric="{{.IsAsymmetric}}" data-ipv6="{{.IsIPv6}}" data-bytes="{{.Bytes}}" data-packets="{{.Packets}}" data-duration-ms="{{.DurationMs}}">
                             <td>{{.Source}}</td>
                             <td>{{.Destination}}</td>
                             <td>{{.Protocol}}</td>
+                            <td><span class="badge {{.BadgeClass}}">{{.State}}</span></td>
+                            <td>{{.C2SBytes}}</td>
+                            <td>{{.S2CBytes}}</td>
                             <td>{{.Bytes}}</td>
                             <td>{{.Packets}}</td>
+                            <td>{{.Duration}}</td>
+                            <td><button class="copy-btn" data-filter="{{.WiresharkFilter}}">Copy</button></td>
                         </tr>
                         {{end}}
                     </tbody>
@@ -514,11 +656,10 @@ const htmlTemplate = `<!DOCTYPE html>
     </div>
 
     <script>
-        // Connection table filtering and pagination functionality
         document.addEventListener('DOMContentLoaded', function() {
             const table = document.getElementById('connectionTable');
             const tbody = table.getElementsByTagName('tbody')[0];
-            const rows = Array.from(tbody.getElementsByTagName('tr'));
+            let rows = Array.from(tbody.getElementsByTagName('tr'));
             const filters = {
                 srcIP: document.getElementById('srcIPFilter'),
                 dstIP: document.getElementById('dstIPFilter'),
@@ -526,12 +667,16 @@ const htmlTemplate = `<!DOCTYPE html>
                 dstPort: document.getElementById('dstPortFilter'),
                 proto: document.getElementById('protoFilter')
             };
+            const presetBtns = Array.from(document.querySelectorAll('.preset-btn'));
+            const sortHeaders = Array.from(document.querySelectorAll('th.sortable'));
 
-            // Pagination elements
             const prevBtn = document.getElementById('prevPage');
             const nextBtn = document.getElementById('nextPage');
             const pageInfo = document.getElementById('pageInfo');
 
+            let activePreset = 'all';
+            let sortCol = 'bytes';
+            let sortDesc = true;
             let currentPage = 1;
             const rowsPerPage = 10;
             let filteredRows = [...rows];
@@ -575,6 +720,11 @@ const htmlTemplate = `<!DOCTYPE html>
                 };
 
                 filteredRows = rows.filter(row => {
+                    if (activePreset === 'reset' && row.dataset.reset !== 'true') return false;
+                    if (activePreset === 'unanswered' && row.dataset.unanswered !== 'true') return false;
+                    if (activePreset === 'asymmetric' && row.dataset.asymmetric !== 'true') return false;
+                    if (activePreset === 'ipv6' && row.dataset.ipv6 !== 'true') return false;
+
                     const srcIP = (row.dataset.sourceIp || '').toLowerCase();
                     const srcPort = (row.dataset.sourcePort || '').toLowerCase();
                     const dstIP = (row.dataset.dstIp || '').toLowerCase();
@@ -589,15 +739,70 @@ const htmlTemplate = `<!DOCTYPE html>
                            (!filterValues.proto || proto.includes(filterValues.proto) || protoNum === filterValues.proto);
                 });
 
-                showPage(1); // Reset to first page when filtering
+                showPage(1);
             }
 
-            // Add event listeners to all filter inputs
+            function sortRows(col) {
+                if (sortCol === col) {
+                    sortDesc = !sortDesc;
+                } else {
+                    sortCol = col;
+                    sortDesc = true;
+                }
+                rows.sort((a, b) => {
+                    let av, bv;
+                    if (col === 'bytes') {
+                        av = Number(a.dataset.bytes || 0);
+                        bv = Number(b.dataset.bytes || 0);
+                    } else if (col === 'packets') {
+                        av = Number(a.dataset.packets || 0);
+                        bv = Number(b.dataset.packets || 0);
+                    } else if (col === 'duration') {
+                        av = Number(a.dataset.durationMs || 0);
+                        bv = Number(b.dataset.durationMs || 0);
+                    } else {
+                        av = (a.dataset.state || '').toLowerCase();
+                        bv = (b.dataset.state || '').toLowerCase();
+                    }
+                    if (av < bv) return sortDesc ? 1 : -1;
+                    if (av > bv) return sortDesc ? -1 : 1;
+                    return 0;
+                });
+                rows.forEach(r => tbody.appendChild(r));
+                filterTable();
+            }
+
+            presetBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    activePreset = btn.dataset.preset || 'all';
+                    presetBtns.forEach(b => b.classList.toggle('active', b === btn));
+                    filterTable();
+                });
+            });
+
+            sortHeaders.forEach(th => {
+                th.addEventListener('click', () => {
+                    sortRows(th.dataset.sort);
+                });
+            });
+
+            tbody.addEventListener('click', e => {
+                const btn = e.target.closest('.copy-btn');
+                if (!btn) return;
+                const expr = btn.dataset.filter || '';
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(expr);
+                    btn.textContent = 'Copied';
+                    setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+                } else {
+                    window.prompt('Wireshark filter:', expr);
+                }
+            });
+
             Object.values(filters).forEach(filter => {
                 filter.addEventListener('input', filterTable);
             });
 
-            // Add pagination event listeners
             prevBtn.addEventListener('click', () => {
                 if (currentPage > 1) {
                     showPage(currentPage - 1);
@@ -611,7 +816,6 @@ const htmlTemplate = `<!DOCTYPE html>
                 }
             });
 
-            // Initialize the table
             showPage(1);
         });
     </script>
@@ -619,35 +823,59 @@ const htmlTemplate = `<!DOCTYPE html>
 </html>`
 
 type htmlConnRow struct {
-	SrcIP       string
-	SrcPort     string
-	DstIP       string
-	DstPort     string
-	Source      string
-	Destination string
-	Protocol    string
-	ProtocolNum string
-	Bytes       int64
-	Packets     int
+	SrcIP           string
+	SrcPort         string
+	DstIP           string
+	DstPort         string
+	Source          string
+	Destination     string
+	Protocol        string
+	ProtocolNum     string
+	State           string
+	BadgeClass      string
+	C2SBytes        string
+	S2CBytes        string
+	Bytes           int64
+	Packets         int
+	Duration        string
+	DurationMs      int64
+	IsReset         bool
+	IsUnanswered    bool
+	IsAsymmetric    bool
+	IsIPv6          bool
+	WiresharkFilter string
 }
 
 type htmlTopConnRow struct {
 	Source      string
 	Destination string
 	Protocol    string
+	State       string
+	BadgeClass  string
+	C2SBytes    string
+	S2CBytes    string
 	Bytes       int64
 	Packets     int
+	Duration    string
 }
 
 type htmlReportData struct {
+	CaptureFile         string
+	CaptureWindow       string
 	TotalPackets        int
+	TruncatedPackets    int
 	TotalBytes          int64
+	TotalBytesHuman     string
 	AvgPacketSize       int64
 	Duration            string
 	TCPPackets          int
 	UDPPackets          int
 	EthernetPackets     int
 	NonEthernetPackets  int
+	HandshakeRatio      string
+	SYNCount            int
+	SYNACKCount         int
+	RSTCount            int
 	TotalTCPConns       int
 	AvgTCPConnsPerSec   string
 	PeakTCPConnsPerSec  int
@@ -656,11 +884,23 @@ type htmlReportData struct {
 	AvgUDPConnsPerSec   string
 	PeakUDPConnsPerSec  int
 	AvgPacketsPerSecond string
+	PeakPPS             int
 	AvgThroughput       string
+	PeakThroughput      string
+	Anomalies           anomalySummary
 	ProtocolTypes       []struct {
 		Name  string
 		Count int
 	}
+	VLANStats []struct {
+		ID    uint16
+		Count int
+	}
+	ARPICMPStats []struct {
+		Name  string
+		Count int
+	}
+	TopServices    []talkerStat
 	PacketSizeBars []struct {
 		Height float64
 		Label  string
@@ -672,15 +912,32 @@ type htmlReportData struct {
 	}
 	TopConnections []htmlTopConnRow
 	TopSourceIPs   []struct {
-		IP    string
-		Count int
+		IP      string
+		Count   int
+		Bytes   string
+		Packets int
 	}
 	TopDestIPs []struct {
-		IP    string
-		Count int
+		IP      string
+		Count   int
+		Bytes   string
+		Packets int
 	}
 	AllConnections []htmlConnRow
 	Timestamp      string
+}
+
+func badgeClassForConn(c *connection) string {
+	if c.isReset() {
+		return "badge-reset"
+	}
+	if c.isUnansweredSYN() {
+		return "badge-warn"
+	}
+	if c.connState == StateEstablished {
+		return "badge-ok"
+	}
+	return ""
 }
 
 func generateHTMLReport(filename string) error {
@@ -697,6 +954,8 @@ func generateHTMLReport(filename string) error {
 		avgPacketsPerSecond = float64(totalPackets) / secs
 		avgThroughput = float64(totalBytes) * 8 / 1_000_000 / secs
 	}
+	peakPPS, _ := peakPerSecondInt(ppsStats)
+	peakMbps, _ := peakThroughputMbps(bpsStats)
 
 	// Connection statistics
 	totalTCPConns := 0
@@ -774,7 +1033,7 @@ func generateHTMLReport(filename string) error {
 		})
 	}
 
-	// Prepare deterministic sorted connections for Top Connections and All Connections
+	// Prepare deterministic sorted connections
 	conns := sortedConnections()
 	topN := 10
 	if len(conns) < topN {
@@ -788,77 +1047,75 @@ func generateHTMLReport(filename string) error {
 			Source:      formatHostPort(conn.srcAddr, conn.srcPort),
 			Destination: formatHostPort(conn.dstAddr, conn.dstPort),
 			Protocol:    protocolName(conn.protocol),
+			State:       conn.stateLabel(),
+			BadgeClass:  badgeClassForConn(conn),
+			C2SBytes:    formatBytes(conn.account.c2sBytes),
+			S2CBytes:    formatBytes(conn.account.s2cBytes),
 			Bytes:       conn.account.bytes,
 			Packets:     conn.account.packets,
+			Duration:    formatDurationShort(conn.duration()),
 		})
 	}
 
 	allConnections := make([]htmlConnRow, 0, len(conns))
 	for _, conn := range conns {
 		allConnections = append(allConnections, htmlConnRow{
-			SrcIP:       conn.srcAddr.String(),
-			SrcPort:     strconv.Itoa(int(conn.srcPort)),
-			DstIP:       conn.dstAddr.String(),
-			DstPort:     strconv.Itoa(int(conn.dstPort)),
-			Source:      formatHostPort(conn.srcAddr, conn.srcPort),
-			Destination: formatHostPort(conn.dstAddr, conn.dstPort),
-			Protocol:    protocolName(conn.protocol),
-			ProtocolNum: strconv.Itoa(int(conn.protocol)),
-			Bytes:       conn.account.bytes,
-			Packets:     conn.account.packets,
+			SrcIP:           conn.srcAddr.String(),
+			SrcPort:         strconv.Itoa(int(conn.srcPort)),
+			DstIP:           conn.dstAddr.String(),
+			DstPort:         strconv.Itoa(int(conn.dstPort)),
+			Source:          formatHostPort(conn.srcAddr, conn.srcPort),
+			Destination:     formatHostPort(conn.dstAddr, conn.dstPort),
+			Protocol:        protocolName(conn.protocol),
+			ProtocolNum:     strconv.Itoa(int(conn.protocol)),
+			State:           conn.stateLabel(),
+			BadgeClass:      badgeClassForConn(conn),
+			C2SBytes:        formatBytes(conn.account.c2sBytes),
+			S2CBytes:        formatBytes(conn.account.s2cBytes),
+			Bytes:           conn.account.bytes,
+			Packets:         conn.account.packets,
+			Duration:        formatDurationShort(conn.duration()),
+			DurationMs:      conn.duration().Milliseconds(),
+			IsReset:         conn.isReset(),
+			IsUnanswered:    conn.isUnansweredSYN(),
+			IsAsymmetric:    conn.isAsymmetric(),
+			IsIPv6:          conn.isIPv6(),
+			WiresharkFilter: conn.wiresharkFilter(),
 		})
 	}
 
-	// Prepare top source IPs
-	srcIPCounts := make(map[string]int)
-	dstIPCounts := make(map[string]int)
-	for _, conn := range conns {
-		srcIPCounts[conn.srcAddr.String()]++
-		dstIPCounts[conn.dstAddr.String()]++
-	}
-
-	type ipCount struct {
-		ip    string
-		count int
-	}
-	sortIPCounts := func(m map[string]int) []struct {
-		IP    string
-		Count int
+	toTalkerHTML := func(stats []talkerStat) []struct {
+		IP      string
+		Count   int
+		Bytes   string
+		Packets int
 	} {
-		list := make([]ipCount, 0, len(m))
-		for ip, count := range m {
-			list = append(list, ipCount{ip, count})
-		}
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].count != list[j].count {
-				return list[i].count > list[j].count
-			}
-			return list[i].ip < list[j].ip
-		})
-		n := 10
-		if len(list) < n {
-			n = len(list)
-		}
 		out := make([]struct {
-			IP    string
-			Count int
-		}, 0, n)
-		for i := 0; i < n; i++ {
+			IP      string
+			Count   int
+			Bytes   string
+			Packets int
+		}, 0, len(stats))
+		for _, s := range stats {
 			out = append(out, struct {
-				IP    string
-				Count int
+				IP      string
+				Count   int
+				Bytes   string
+				Packets int
 			}{
-				IP:    list[i].ip,
-				Count: list[i].count,
+				IP:      s.Key,
+				Count:   s.Flows,
+				Bytes:   formatBytes(s.Bytes),
+				Packets: s.Packets,
 			})
 		}
 		return out
 	}
 
-	topSourceIPs := sortIPCounts(srcIPCounts)
-	topDestIPs := sortIPCounts(dstIPCounts)
+	topSourceIPs := toTalkerHTML(topTalkers("src", metricFlows, 10))
+	topDestIPs := toTalkerHTML(topTalkers("dst", metricFlows, 10))
 
-	// Prepare protocol types with deterministic tie-breaker
+	// Protocol types
 	var protocolTypes []struct {
 		Name  string
 		Count int
@@ -879,16 +1136,73 @@ func generateHTMLReport(filename string) error {
 		return protocolTypes[i].Name < protocolTypes[j].Name
 	})
 
-	// Prepare report data
+	// VLANs
+	var vlans []struct {
+		ID    uint16
+		Count int
+	}
+	for id, count := range vlanStats {
+		vlans = append(vlans, struct {
+			ID    uint16
+			Count int
+		}{ID: id, Count: count})
+	}
+	sort.Slice(vlans, func(i, j int) bool {
+		return vlans[i].ID < vlans[j].ID
+	})
+
+	// ARP & ICMP
+	var arpICMP []struct {
+		Name  string
+		Count int
+	}
+	for op, count := range arpStats {
+		arpICMP = append(arpICMP, struct {
+			Name  string
+			Count int
+		}{Name: "ARP " + op, Count: count})
+	}
+	for name, count := range icmpStats {
+		arpICMP = append(arpICMP, struct {
+			Name  string
+			Count int
+		}{Name: name, Count: count})
+	}
+	sort.Slice(arpICMP, func(i, j int) bool {
+		if arpICMP[i].Count != arpICMP[j].Count {
+			return arpICMP[i].Count > arpICMP[j].Count
+		}
+		return arpICMP[i].Name < arpICMP[j].Name
+	})
+
+	capName := "capture"
+	if captureFile != "" {
+		capName = filepath.Base(captureFile)
+	}
+	capWindow := "n/a"
+	if hasPacketTime {
+		capWindow = fmt.Sprintf("%s → %s UTC",
+			firstPacketTime.UTC().Format("2006-01-02 15:04:05"),
+			lastPacketTime.UTC().Format("15:04:05"))
+	}
+
 	data := htmlReportData{
+		CaptureFile:         capName,
+		CaptureWindow:       capWindow,
 		TotalPackets:        totalPackets,
+		TruncatedPackets:    truncatedPackets,
 		TotalBytes:          totalBytes,
+		TotalBytesHuman:     formatBytes(totalBytes),
 		AvgPacketSize:       avgPacketSize,
 		Duration:            duration.String(),
 		TCPPackets:          tcpStats["count"],
 		UDPPackets:          udpStats["count"],
 		EthernetPackets:     ethernetStats["count"],
 		NonEthernetPackets:  ethernetStats["countErr"],
+		HandshakeRatio:      fmt.Sprintf("%.1f", tcpHandshakeRatio()),
+		SYNCount:            tcpFlagCounts["SYN"],
+		SYNACKCount:         tcpFlagCounts["SYN-ACK"],
+		RSTCount:            tcpFlagCounts["RST"],
 		TotalTCPConns:       totalTCPConns,
 		AvgTCPConnsPerSec:   fmt.Sprintf("%.2f", avgTCPConnsPerSec),
 		PeakTCPConnsPerSec:  peakTCPConnsPerSec,
@@ -897,8 +1211,14 @@ func generateHTMLReport(filename string) error {
 		AvgUDPConnsPerSec:   fmt.Sprintf("%.2f", avgUDPConnsPerSec),
 		PeakUDPConnsPerSec:  peakUDPConnsPerSec,
 		AvgPacketsPerSecond: fmt.Sprintf("%.2f", avgPacketsPerSecond),
+		PeakPPS:             peakPPS,
 		AvgThroughput:       fmt.Sprintf("%.2f", avgThroughput),
+		PeakThroughput:      fmt.Sprintf("%.2f", peakMbps),
+		Anomalies:           computeAnomalies(),
 		ProtocolTypes:       protocolTypes,
+		VLANStats:           vlans,
+		ARPICMPStats:        arpICMP,
+		TopServices:         topTalkers("service", metricBytes, 10),
 		PacketSizeBars:      packetSizeBars,
 		PacketSizeStats:     packetSizeStats,
 		TopConnections:      topConnections,
@@ -908,7 +1228,6 @@ func generateHTMLReport(filename string) error {
 		Timestamp:           time.Now().Format("2006-01-02 15:04:05"),
 	}
 
-	// Parse and execute template
 	tmpl, err := template.New("report").Parse(htmlTemplate)
 	if err != nil {
 		return fmt.Errorf("error parsing template: %v", err)
